@@ -318,6 +318,9 @@ let profile=store.get('cl2_profile');let pd=null,joinEdit=false;
 const newPd=()=>profile&&!profile.skipped?{washer:profile.washer||'',often:(profile.often||[]).slice(),fails:(profile.fails||[]).slice(),consent:!!profile.consent}:{washer:'',often:[],fails:[],consent:false};
 const FAB=[['cotton',{en:'Cotton',ko:'면'},['machine',40,'normal','low']],['wool',{en:'Wool',ko:'울'},['machine',30,'wool','none']],['poly',{en:'Polyester',ko:'폴리에스터'},['machine',30,'normal','low']],['denim',{en:'Denim',ko:'데님'},['machine',30,'normal','none']],['linen',{en:'Linen',ko:'리넨'},['machine',30,'gentle','none']],['silk',{en:'Silk',ko:'실크'},['hand',30,'gentle','none']],['suede',{en:'Suede',ko:'스웨이드'},['dry',null,'gentle','none']],['leather',{en:'Leather',ko:'가죽'},['dry',null,'gentle','none']]];
 const RES={ok:'rOk',shrink:'rShrink',dye:'rDye',damage:'rDamage'};
+const vstat=()=>store.get('cl2_vstats')||{ok:0,no:0};
+const confFloor=()=>{const v=vstat(),n=v.ok+v.no;return n&&v.no?Math.max(50,70-Math.round(30*v.no/n)):70};
+const addV=k=>{const v=vstat();v[k]=(v[k]||0)+1;store.set('cl2_vstats',v)};
 const lastRes=it=>{const h=(it.hist||it.history||[]).find(x=>x.result);return h?h.result:null};
 const eff=it=>{const r=lastRes(it);if(!r||r==='ok')return it;if(r==='damage')return{...it,_past:1};if(r==='dye')return{...it,_solo:1,_adj:'adjDye'};const c=it.care;return c.method==='machine'?{...it,care:{...c,temp:Math.min(c.temp||40,30),cycle:c.cycle==='normal'?'gentle':c.cycle,tumble:'none'},_adj:'adjShrink'}:it};
 const hasData=()=>items.length||orders.length||closet.length||Object.keys(loadSt).length;
@@ -525,7 +528,7 @@ async function onFile(kind,file){const d=draft;if(!d||!file)return;let sh;try{sh
       d.care=care(pick(r.method,['machine','hand','none','dry'],'hand'),+r.temp||30,pick(r.cycle,['normal','gentle','wool'],'gentle'),pick(r.tumble,['normal','low','none'],'none'));d.done=true;
     }else{const r=await ai.json(PHOTO_P(d.photos.map(p=>p.type)),{images:d.photos.map(p=>p.blob),signal:ctl.signal});if(draft!==d)return;
       d.cands=Array.isArray(r.candidates)?r.candidates.slice(0,3).map(c=>({fabric:String(c.fabric||''),p:Math.round(+c.p||0)})):[];
-      d.conf=Math.round(+r.confidence||(d.cands[0]&&d.cands[0].p)||0);{const top=d.cands[0]?d.cands[0].fabric.trim().toLowerCase():'',prev=d.ladder[d.ladder.length-1];if(top&&d.prevTop===top&&prev)d.conf=Math.min(97,Math.max(d.conf,Math.round(prev+(100-prev)*.5)));d.prevTop=top}d.ladder.push(d.conf);d.fabric=d.cands[0]?d.cands[0].fabric:'';d.name=String(r.garment||d.name||'');
+      d.conf=Math.round(+r.confidence||(d.cands[0]&&d.cands[0].p)||0);if(d.cands[0])d.conf=Math.max(d.conf,confFloor());{const c0=d.cands[0],c1=d.cands[1];if(c0&&c0.p>0&&(!c1||c0.p>=c1.p*2)){d.conf=Math.max(d.conf,85);c0.p=Math.max(c0.p,d.conf)}}{const top=d.cands[0]?d.cands[0].fabric.trim().toLowerCase():'',prev=d.ladder[d.ladder.length-1];if(top&&d.prevTop===top&&prev)d.conf=Math.min(97,Math.max(d.conf,Math.round(prev+(100-prev)*.5)));d.prevTop=top}d.ladder.push(d.conf);d.fabric=d.cands[0]?d.cands[0].fabric:'';d.name=String(r.garment||d.name||'');
       if(r.color==='light'||r.color==='dark')d.color=r.color;const c=r.care||{};
       d.care=care(pick(c.method,['machine','hand','none','dry'],'dry'),+c.temp||30,pick(c.cycle,['normal','gentle','wool'],'gentle'),pick(c.tumble,['normal','low','none'],'none'));
       d.next=r.next&&['whole','surface','inside','tag'].includes(r.next.type)?{type:r.next.type,why:String(r.next.why||'')}:null;if(d.next)d.type=d.next.type;d.note=String(r.reason||'');d.done=true}
@@ -581,8 +584,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if(b.dataset.pw){pd.washer=b.dataset.pw;render();return}
   if(b.dataset.po){const v=b.dataset.po,k=pd.often.indexOf(v);k<0?pd.often.push(v):pd.often.splice(k,1);render();return}
   if(b.dataset.pf){const v=b.dataset.pf;if(v==='none')pd.fails=pd.fails.includes('none')?[]:['none'];else{pd.fails=pd.fails.filter(x=>x!=='none');const k=pd.fails.indexOf(v);k<0?pd.fails.push(v):pd.fails.splice(k,1)}render();return}
-  if(b.dataset.ver){const d=draft;if(!d)return;const top1=d.cands[0];if(b.dataset.ver==='y'&&top1){d.verify={ai:top1.fabric,truth:top1.fabric,ok:true}}else d.verifyOpen=true;render();return}
-  if(b.dataset.fab!==undefined){const d=draft;if(!d)return;d.verifyOpen=false;const f=FAB.find(x=>x[0]===b.dataset.fab);if(f){const nmF=L(f[1]);d.verify={ai:(d.cands[0]||{}).fabric||'',truth:nmF,ok:false};d.fabric=nmF;d.care=care(...f[2])}render();return}
+  if(b.dataset.ver){const d=draft;if(!d)return;const top1=d.cands[0];if(b.dataset.ver==='y'&&top1){d.verify={ai:top1.fabric,truth:top1.fabric,ok:true};addV('ok')}else d.verifyOpen=true;render();return}
+  if(b.dataset.fab!==undefined){const d=draft;if(!d)return;d.verifyOpen=false;const f=FAB.find(x=>x[0]===b.dataset.fab);if(f){const nmF=L(f[1]);d.verify={ai:(d.cands[0]||{}).fabric||'',truth:nmF,ok:false};addV('no');d.fabric=nmF;d.care=care(...f[2])}render();return}
   if(b.dataset.res){const [id,v]=b.dataset.res.split('|');const c=closet.find(x=>x.id===id);if(c&&c.history&&c.history[0]){c.history[0].result=v;save();render();toast(t({ok:'tROk',shrink:'tRShrink',dye:'tRDye',damage:'tRDamage'}[v]),v==='ok'?'tick':'hanger')}return}
   if(b.dataset.rewash){const k=closet.findIndex(c=>c.id===b.dataset.rewash);if(k>=0){const c=closet.splice(k,1)[0];const {history,...it}=c;it.hist=history;items.unshift(it);save();render();toast(t('movedBack',{n:nm(it)}),'basket')}return}
   switch(a){
@@ -627,7 +630,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
    case'joinSkip':profile={skipped:true};store.set('cl2_profile',profile);hist=[];navDir='f';scr='home';render();toTop();break;
    case'profile':pd=newPd();joinEdit=true;navDir='f';hist.push(scr);scr='join';render();toTop();break;
    case'reset':if(!resetArm){resetArm=true;clearTimeout(resetTimer);resetTimer=setTimeout(()=>{resetArm=false;if(scr==='home')render()},4000);render();break}
-     clearTimeout(resetTimer);resetArm=false;items=[];orders=[];loadSt={};closet=[];draft=null;cur=null;book=null;pg=0;save();profile=null;store.set('cl2_profile',null);pd=newPd();joinEdit=false;hist=[];scr='join';render();toast(t('resetDone'),'tick');break;
+     clearTimeout(resetTimer);resetArm=false;items=[];orders=[];loadSt={};closet=[];draft=null;cur=null;book=null;pg=0;save();profile=null;store.set('cl2_profile',null);store.set('cl2_vstats',null);pd=newPd();joinEdit=false;hist=[];scr='join';render();toast(t('resetDone'),'tick');break;
   }});
 document.addEventListener('change',e=>{const f=e.target.closest('input[data-file]');if(f&&f.files&&f.files[0])onFile(f.dataset.file,f.files[0])});
 document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'&&scr==='plan')document.querySelector('[data-act=next]')?.click();if(e.key==='ArrowLeft'&&scr==='plan')document.querySelector('[data-act=prev]')?.click()});
